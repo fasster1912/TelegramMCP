@@ -15,7 +15,7 @@ from typing import Any, Iterable
 from telethon import TelegramClient, errors, utils
 from telethon.tl import functions, types
 
-from .config import PROJECT_ROOT, Settings, get_settings
+from .config import PROJECT_ROOT, Settings, get_settings, source_checkout
 from .format import (
     author_of,
     describe_media,
@@ -40,11 +40,11 @@ class TgError(Exception):
 
 
 def _login_cmd() -> str:
-    return f'uv run --directory "{PROJECT_ROOT}" tg-mcp login'
+    return f'uv run --directory "{PROJECT_ROOT}" tg-mcp login' if source_checkout() else 'tg-mcp login'
 
 
 def _setup_cmd() -> str:
-    return f'uv run --directory "{PROJECT_ROOT}" tg-mcp setup'
+    return f'uv run --directory "{PROJECT_ROOT}" tg-mcp setup' if source_checkout() else 'tg-mcp setup'
 
 
 def _not_configured_message() -> str:

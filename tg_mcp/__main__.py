@@ -1,22 +1,23 @@
-"""CLI entry point: ``tg-mcp [serve|login|setup|status]``."""
-
+"""Local CLI. Authentication is intentionally separate from MCP stdio."""
 from __future__ import annotations
 
 import argparse
 import asyncio
 import getpass
+import logging
 import os
 import re
+import sqlite3
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 from telethon import TelegramClient, errors
 
 from . import __version__
-from .config import ENV_FILE, PROJECT_ROOT, Settings, get_settings
-from .core import TelegramService, _login_cmd, _not_configured_message
-from .format import display_name
+from .config import env_file, get_settings
+from .core import TelegramService, _not_configured_message
 
 
 def _console_safe() -> None:
@@ -27,92 +28,35 @@ def _console_safe() -> None:
             pass
 
 
-def _account_line(me) -> str:
-    username = f"@{me.username}" if getattr(me, "username", None) else "(no username)"
-    return f"{display_name(me)} {username} id={me.id}"
+def _interactive() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty()
 
 
-async def cmd_login(phone: str | None = None) -> int:
-    settings = get_settings()
-    if not settings.configured:
-        print(_not_configured_message())
-        return 1
-    if not re.fullmatch(r"[0-9a-fA-F]{32}", settings.api_hash or ""):
-        print("Warning: TG_API_HASH does not look like a Telegram api_hash (usually 32 hex characters).")
+class LoginInputError(ValueError):
+    """Safe, actionable message without secret values."""
 
-    settings.session_path.parent.mkdir(parents=True, exist_ok=True)
-    client = TelegramClient(
-        str(settings.session_path),
-        settings.api_id,
-        settings.api_hash,
-        flood_sleep_threshold=60,
-        connection_retries=3,
-        timeout=20,
-    )
-    print(f"Connecting to Telegram (session: {settings.session_path}) ...")
-    await client.connect()
+
+def _existing_session(raw: str) -> Path:
+    """Explicit, local Telethon file only. Inspect schema, never an auth key."""
     try:
-        if await client.is_user_authorized():
-            me = await client.get_me()
-            print(f"Already logged in as {_account_line(me)}")
-            return 0
-
-        number = (phone or settings.phone or "").strip()
-        if not number:
-            number = input("Phone number in international format: ").strip()
-        if not number:
-            print("Phone number is required.")
-            return 1
-
-        try:
-            sent = await client.send_code_request(number)
-        except errors.FloodWaitError as exc:
-            print(f"Telegram rate limit: try again in {exc.seconds} seconds.")
-            return 1
-        except errors.ApiIdInvalidError:
-            print("Telegram rejected TG_API_ID / TG_API_HASH. Check them at https://my.telegram.org/apps.")
-            return 1
-        print("Telegram sent a login code (in the app, or via SMS if no other session is active).")
-
-        for attempt in range(1, 4):
-            code = getpass.getpass("Login code (hidden): ").strip().replace(" ", "").replace("-", "")
-            try:
-                await client.sign_in(phone=number, code=code, phone_code_hash=sent.phone_code_hash)
-                break
-            except errors.SessionPasswordNeededError:
-                password = getpass.getpass("Two-step verification password: ")
-                try:
-                    await client.sign_in(password=password)
-                except errors.PasswordHashInvalidError:
-                    print("Wrong two-step verification password.")
-                    return 1
-                break
-            except errors.PhoneCodeInvalidError:
-                print(f"Invalid code (attempt {attempt}/3).")
-                continue
-            except errors.PhoneCodeExpiredError:
-                print("The login code expired. Run the login command again.")
-                return 1
-            except errors.PhoneCodeEmptyError:
-                print("Code is empty.")
-                continue
-            except errors.FloodWaitError as exc:
-                print(f"Telegram rate limit: try again in {exc.seconds} seconds.")
-                return 1
-        else:
-            print("Too many invalid codes. Run the login command again.")
-            return 1
-
-        me = await client.get_me()
-        if me is None:
-            print("Login did not complete. Run the login command again.")
-            return 1
-        print(f"Logged in as {_account_line(me)}")
-        print(f"Session saved to {settings.session_path}")
-        print("The MCP server can now be used from Codex / OpenCode / any MCP client.")
-        return 0
-    finally:
-        await client.disconnect()
+        path = Path(raw).expanduser().resolve(strict=True)
+    except OSError:
+        raise LoginInputError("The chosen session file does not exist or is inaccessible.") from None
+    if path.suffix != ".session" or not path.is_file():
+        raise LoginInputError("Choose an existing Telethon SQLite .session file.")
+    # Do not let SQLite create a new database or silently initialize an unrelated file.
+    try:
+        from contextlib import closing
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            cols = {row[1] for row in db.execute("PRAGMA table_info(sessions)")}
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"dc_id", "server_address", "port", "auth_key"} <= cols or "version" not in tables:
+            raise LoginInputError("Not a compatible Telethon SQLite session.")
+    except sqlite3.Error:
+        raise LoginInputError("Cannot open a compatible Telethon session. Close its other client first.") from None
+    if "\r" in str(path) or "\n" in str(path):
+        raise LoginInputError("Choose a path without line breaks.")
+    return path
 
 
 def _upsert_env_file(path: Path, updates: dict[str, str]) -> None:
@@ -122,7 +66,7 @@ def _upsert_env_file(path: Path, updates: dict[str, str]) -> None:
     for line in lines:
         stripped = line.strip()
         if stripped and not stripped.startswith("#") and "=" in stripped:
-            key = stripped.split("=", 1)[0].strip()
+            key = stripped.split("=", 1)[0].strip().removeprefix("export ").strip()
             if key in updates:
                 if key in seen:
                     continue
@@ -133,8 +77,7 @@ def _upsert_env_file(path: Path, updates: dict[str, str]) -> None:
     for key, value in updates.items():
         if key not in seen:
             out.append(f"{key}={value}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Write through a private, same-directory temporary file, then replace atomically.
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
     fd, temp_name = tempfile.mkstemp(prefix=".tg-mcp-env-", dir=path.parent, text=True)
     temp_path = Path(temp_name)
     try:
@@ -147,29 +90,168 @@ def _upsert_env_file(path: Path, updates: dict[str, str]) -> None:
             temp_path.unlink()
 
 
+def _collect_credentials(settings, reconfigure: bool = False):
+    if settings.configured and not reconfigure:
+        return settings, {}
+    if not _interactive():
+        print(_not_configured_message())
+        return settings, {}
+    print("Use your own API application details from https://my.telegram.org/apps.")
+    raw_id = input("API ID (Enter to keep existing value): " if settings.api_id else "API ID: ").strip() or str(settings.api_id or "")
+    raw_hash = getpass.getpass("API hash (hidden; Enter to keep existing): " if settings.api_hash else "API hash (hidden): ").strip() or (settings.api_hash or "")
+    if not raw_id.isascii() or not raw_id.isdecimal() or not 1 <= int(raw_id) <= 2147483647:
+        raise LoginInputError("API ID must be a positive numeric application ID.")
+    if not re.fullmatch(r"[a-fA-F0-9]{32}", raw_hash):
+        raise LoginInputError("API hash must contain 32 hexadecimal characters.")
+    if ("TG_API_ID" in os.environ and os.environ["TG_API_ID"].strip() != raw_id or
+            "TG_API_HASH" in os.environ and os.environ["TG_API_HASH"].strip() != raw_hash):
+        raise LoginInputError("Remove conflicting TG_API_ID / TG_API_HASH overrides before saving.")
+    return replace(settings, api_id=int(raw_id), api_hash=raw_hash), {
+        "TG_API_ID": raw_id, "TG_API_HASH": raw_hash,
+    }
+
+
+async def _two_factor(client) -> bool:
+    password = getpass.getpass("Two-step verification password: ")
+    try:
+        await client.sign_in(password=password)
+        return True
+    except errors.PasswordHashInvalidError:
+        print("Wrong two-step verification password. Run login again.")
+        return False
+
+
+async def _login_qr(client) -> bool:
+    # Render locally; token URL is never printed as text, sent to a QR service,
+    # written to disk or returned over MCP. This function requires a real terminal.
+    import segno
+    print("Open Telegram on your phone: Settings > Devices > Link Desktop Device.")
+    print("Scan only this terminal's code. Do not share or record the QR.")
+    for attempt in range(3):
+        wait = None
+        try:
+            qr = await client.qr_login()
+            # Telethon requires the event waiter to be registered BEFORE scanning.
+            wait = asyncio.create_task(qr.wait())
+            await asyncio.sleep(0)
+            code = segno.make_qr(qr.url, error="m")
+            code.terminal(out=sys.stdout, compact=True, border=4)
+            sys.stdout.flush()
+            await wait
+            return True
+        except errors.SessionPasswordNeededError:
+            return await _two_factor(client)
+        except (asyncio.TimeoutError, errors.AuthTokenExpiredError):
+            if attempt < 2:
+                print("QR expired. Scan the new code.")
+            else:
+                print("QR login timed out. Run login --qr again or use login for the phone-code flow.")
+        finally:
+            if wait is not None:
+                if not wait.done():
+                    wait.cancel()
+                await asyncio.gather(wait, return_exceptions=True)
+    return False
+
+
+async def _login_phone(client, number: str) -> bool:
+    if not number:
+        number = input("Phone number in international format: ").strip()
+    if not number:
+        print("Phone number is required.")
+        return False
+    sent = await client.send_code_request(number)
+    print("Telegram sent a login code. Check the delivery channel shown by Telegram.")
+    for attempt in range(1, 4):
+        code = getpass.getpass("Login code (hidden): ").strip().replace(" ", "").replace("-", "")
+        try:
+            await client.sign_in(phone=number, code=code, phone_code_hash=sent.phone_code_hash)
+            return True
+        except errors.SessionPasswordNeededError:
+            return await _two_factor(client)
+        except (errors.PhoneCodeInvalidError, errors.PhoneCodeEmptyError):
+            print(f"Invalid or empty code (attempt {attempt}/3).")
+        except errors.PhoneCodeExpiredError:
+            print("The login code expired. Run login again.")
+            return False
+    print("Too many invalid codes. Run login again.")
+    return False
+
+
+async def cmd_login(phone: str | None = None, qr: bool = False, session: str | None = None, reconfigure: bool = False) -> int:
+    if not _interactive():
+        print("Login requires a local interactive terminal. Do not use an MCP chat or a redirected command.")
+        return 1
+    settings = get_settings()
+    updates: dict[str, str] = {}
+    if session is not None:
+        selected = _existing_session(session)
+        if os.environ.get("TG_SESSION") and settings.session_path.resolve() != selected:
+            print("Remove the conflicting TG_SESSION environment override before binding this file.")
+            return 1
+        settings = replace(settings, session_path=selected)
+        updates["TG_SESSION"] = str(selected)
+        print("Using your selected Telethon session in place. Close its other client first.")
+    settings, credentials = _collect_credentials(settings, reconfigure)
+    updates.update(credentials)
+    if not settings.configured:
+        print(_not_configured_message())
+        return 1
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", settings.api_hash or ""):
+        print("TG_API_HASH must contain 32 hexadecimal characters. Check your local settings.")
+        return 1
+    if qr:
+        try:
+            import segno  # noqa: F401
+        except ImportError:
+            print("QR renderer missing; reinstall the package, or run login for the phone-code flow.")
+            return 1
+
+    settings.session_path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    client = TelegramClient(
+        str(settings.session_path),
+        settings.api_id,
+        settings.api_hash,
+        flood_sleep_threshold=0,
+        connection_retries=3,
+        timeout=20,
+    )
+    print("Connecting to Telegram ...")
+    try:
+        await client.connect()
+        already = await client.is_user_authorized()
+        if not already:
+            if session is not None:
+                print("That session is not authorized. No new code requested or profile saved. Use login --qr for a new session.")
+                return 1
+            if not (await _login_qr(client) if qr else await _login_phone(client, (phone or settings.phone or "").strip())):
+                return 1
+        me = await client.get_me()
+        if me is None:
+            print("Login did not complete. Run login again.")
+            return 1
+        if updates:
+            _upsert_env_file(env_file(), updates)
+        print("Already signed in." if already else "Signed in.")
+        print("Access: read/write (previously enabled)" if settings.enable_writes else "Access: read-only")
+        print("Local profile ready. Connect your MCP client using the README command.")
+        return 0
+    except errors.FloodWaitError as exc:
+        print(f"Telegram rate limit: try again in {exc.seconds} seconds.")
+        return 1
+    except errors.ApiIdInvalidError:
+        print("Telegram rejected the API credentials. Check them at https://my.telegram.org/apps.")
+        return 1
+    except sqlite3.OperationalError:
+        print("Session database is unavailable or locked. Close the other process using it.")
+        return 1
+    finally:
+        await client.disconnect()
+
+
 async def cmd_setup() -> int:
-    existing = get_settings()
-    print("Telegram MCP setup")
-    print("Create an application at https://my.telegram.org/apps (API development tools) to get api_id and api_hash.")
-    default_id = str(existing.api_id) if existing.api_id else ""
-    default_hash = existing.api_hash or ""
-
-    raw_id = input(f"TG_API_ID{(' [' + default_id + ']') if default_id else ''}: ").strip() or default_id
-    if not re.fullmatch(r"\d{3,}", raw_id):
-        print("api_id must be a number (it is shown next to api_hash on my.telegram.org).")
-        return 1
-    raw_hash = getpass.getpass(f"TG_API_HASH{(' [keep existing]') if default_hash else ''}: ").strip() or default_hash
-    if not raw_hash:
-        print("api_hash is required.")
-        return 1
-
-    _upsert_env_file(ENV_FILE, {"TG_API_ID": raw_id, "TG_API_HASH": raw_hash})
-    print(f"Saved credentials to {ENV_FILE}")
-
-    # Make the freshly written values visible to the login step.
-    os.environ["TG_API_ID"] = raw_id
-    os.environ["TG_API_HASH"] = raw_hash
-    return await cmd_login()
+    """Legacy credential reset; login handles ordinary first-time setup."""
+    return await cmd_login(reconfigure=True)
 
 
 async def cmd_status() -> int:
@@ -182,32 +264,25 @@ async def cmd_status() -> int:
 
 
 def cmd_serve() -> int:
-    import logging
-
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr, format="tg-mcp: %(levelname)s %(name)s: %(message)s")
     logging.getLogger("telethon").setLevel(logging.WARNING)
     from .server import create_server
-
-    server = create_server()
-    server.run(transport="stdio")
+    create_server().run(transport="stdio")
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="tg-mcp",
-        description="Telegram user-account MCP server (Telethon) for Codex, OpenCode and other MCP clients.",
-    )
+    parser = argparse.ArgumentParser(prog="tg-mcp", description="Unofficial Telegram user-account MCP server.")
     parser.add_argument("--version", action="version", version=f"tg-mcp {__version__}")
     sub = parser.add_subparsers(dest="command")
-
-    sub.add_parser("serve", help="Run the MCP server over stdio (default when no command is given).")
-
-    login = sub.add_parser("login", help="Log in to Telegram interactively and save the session file.")
-    login.add_argument("--phone", help="Phone number in international format (otherwise asked interactively or taken from TG_PHONE).")
-
-    sub.add_parser("setup", help="Ask for TG_API_ID / TG_API_HASH, write .env and log in.")
-    sub.add_parser("status", help="Show configuration, session and login state.")
+    sub.add_parser("serve", help="Run the MCP server over stdio (default).")
+    login = sub.add_parser("login", help="Connect your own account in a local terminal.")
+    method = login.add_mutually_exclusive_group()
+    method.add_argument("--qr", action="store_true", help="Scan with your existing Telegram app.")
+    method.add_argument("--session", metavar="PATH", help="Bind an existing, authorized Telethon SQLite .session file in place.")
+    method.add_argument("--phone", help="Phone number (otherwise asked interactively or taken from TG_PHONE).")
+    sub.add_parser("setup", help="Re-enter application credentials, then use phone-code login (legacy).")
+    sub.add_parser("status", help="Show configuration and login state.")
     return parser
 
 
@@ -215,25 +290,30 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     command = args.command or "serve"
-
     if command == "serve":
         return cmd_serve()
-
     _console_safe()
     try:
-        if command == "login":
-            return asyncio.run(cmd_login(phone=args.phone))
-        if command == "setup":
-            return asyncio.run(cmd_setup())
+        if command in ("login", "setup"):
+            # Avoid any third-party debug output containing short-lived login data.
+            logging.getLogger("telethon").setLevel(logging.CRITICAL)
+            if command == "setup":
+                return asyncio.run(cmd_setup())
+            return asyncio.run(cmd_login(phone=args.phone, qr=args.qr, session=args.session))
         if command == "status":
             return asyncio.run(cmd_status())
+    except LoginInputError as exc:
+        print(str(exc))
+        return 1
     except KeyboardInterrupt:
         print("\nCancelled.")
         return 130
-    except Exception as exc:  # noqa: BLE001 - friendly CLI failure
-        from .core import friendly_error
-
-        print(f"Error: {friendly_error(exc)}")
+    except Exception as exc:  # noqa: BLE001 - never echo login RPC response/token/path
+        if command in ("login", "setup"):
+            print(f"Login failed ({type(exc).__name__}). Check the selected file, credentials, or network; run login to use the phone-code flow.")
+        else:
+            from .core import friendly_error
+            print(f"Error: {friendly_error(exc)}")
         return 1
     parser.print_help()
     return 2

@@ -34,11 +34,16 @@ def _env(**overrides: str) -> dict[str, str]:
 
 
 class StdioServerTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        profile = tempfile.TemporaryDirectory()
+        self.addCleanup(profile.cleanup)
+        self.profile = profile.name
+
     async def test_not_configured_errors_are_clean_tool_errors(self):
         params = StdioServerParameters(
             command=sys.executable,
             args=["-m", "tg_mcp", "serve"],
-            env=_env(TG_API_ID="", TG_API_HASH="", TG_ENABLE_WRITES="1"),
+            env=_env(TG_HOME=self.profile, TG_API_ID="", TG_API_HASH="", TG_ENABLE_WRITES="1"),
             cwd=str(PROJECT_ROOT),
         )
         async with Client(params) as client:
@@ -67,7 +72,7 @@ class StdioServerTests(unittest.IsolatedAsyncioTestCase):
             params = StdioServerParameters(
                 command=sys.executable,
                 args=["-m", "tg_mcp", "serve"],
-                env=_env(TG_API_ID="12345", TG_API_HASH="a" * 32, TG_SESSION=missing_session),
+                env=_env(TG_HOME=self.profile, TG_API_ID="12345", TG_API_HASH="a" * 32, TG_SESSION=missing_session),
                 cwd=str(PROJECT_ROOT),
             )
             async with Client(params) as client:
@@ -86,7 +91,7 @@ class StdioServerTests(unittest.IsolatedAsyncioTestCase):
         params = StdioServerParameters(
             command=sys.executable,
             args=["-m", "tg_mcp", "serve"],
-            env=_env(TG_API_ID="", TG_API_HASH=""),
+            env=_env(TG_HOME=self.profile, TG_API_ID="", TG_API_HASH=""),
             cwd=str(PROJECT_ROOT),
         )
         async with Client(params, mode="legacy") as client:

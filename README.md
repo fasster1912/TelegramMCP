@@ -1,81 +1,63 @@
 <p align="center">
-  <img src="docs/media/telegram-mcp-banner.png" alt="Telegram MCP — a local bridge between your tools and your Telegram account" width="100%">
+  <img src="docs/media/telegram-mcp-banner.png" alt="Unofficial Telegram MCP — local bridge" width="100%">
 </p>
 
-# Telegram MCP
+# Unofficial Telegram MCP
 
-A small, local MCP server for using your own Telegram account from Codex, OpenCode, or another MCP client. It talks to Telegram through Telethon (MTProto), rather than a bot token.
+Use your own Telegram account from Codex, OpenCode or another local MCP client. Python + Telethon, not the Bot API. This is an independent third-party project, not affiliated with Telegram.
 
-I wanted to work with chats, search messages, and send files without constantly switching between apps. This is the Python implementation of that idea.
+## Install
 
-- Read your dialogs, messages, contacts and chat details.
-- Search within a chat or across your account, with date filters.
-- Optional sending, editing, forwarding, reactions, downloads and uploads.
-- A standard stdio MCP server. No web dashboard, hosted relay, or extra service.
-
-## Quick start
-
-You'll need Python 3.11-3.14 and [uv](https://docs.astral.sh/uv/getting-started/installation/).
-
-1. Clone this repository, then open a terminal in its directory.
-2. Run:
-
-   ```sh
-   uv sync --locked
-   uv run tg-mcp setup
-   ```
-
-3. Get an API ID and API hash from [my.telegram.org/apps](https://my.telegram.org/apps). The interactive setup asks for them, then your Telegram phone number, login code and 2FA password (if enabled).
-
-Check the connection:
+Requires [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git.
 
 ```sh
-uv run tg-mcp status
+uv tool install --from git+https://github.com/fasster1912/TelegramMCP.git tg-mcp
 ```
 
-The first run creates a local Telegram session. It is not included in the repository. Do not copy any account session, API hash or login code into a conversation.
+This installs from the GitHub repository, not PyPI. If you already have this checkout, `uv tool install --from . tg-mcp` works too. Restart your terminal if uv installed the command in a new PATH directory.
 
-## Connect an MCP client
+## Connect your account
 
-Use the absolute path of your own clone. Replace the placeholder `/absolute/path/to/telegram-mcp` (on Windows, use an absolute Windows path with escaped backslashes in JSON). If your client does not inherit your PATH, use the absolute path to the `uv` executable.
-
-### Codex CLI
-
-Add a server to `~/.codex/config.toml`:
-
-```toml
-[mcp_servers.telegram]
-command = "uv"
-args = ["run", "--directory", "/absolute/path/to/telegram-mcp", "tg-mcp", "serve"]
+```sh
+tg-mcp login --qr
 ```
 
-### OpenCode
+On first login, enter your API ID and hash from [my.telegram.org/apps](https://my.telegram.org/apps) in the terminal. Scan the local QR in your already signed-in Telegram app (Settings → Devices → Link Desktop Device); confirm there. Telegram may also require your 2FA password. If the QR is hard to scan, try a dark terminal background or the phone-code flow. QR does not replace the required API application credentials. Do not copy QR codes, login codes or credentials into an AI conversation.
 
-Add this server to the existing `mcp` object in `opencode.json`:
+Already have your own authorized Telethon SQLite session, plus its API application credentials?
 
-```json
-{
-  "mcp": {
-    "telegram": {
-      "type": "local",
-      "command": ["uv", "run", "--directory", "/absolute/path/to/telegram-mcp", "tg-mcp", "serve"],
-      "enabled": true
-    }
-  }
-}
+```sh
+tg-mcp login --session "/absolute/path/to/your.session"
 ```
 
-Other MCP clients: use the same command and arguments over stdio. This server does not listen on an HTTP port.
+The file stays where it is; Telethon can update its own session database. Close any other program using that session before connecting. This does not convert other libraries' sessions or Telegram Desktop tdata. For a standard phone-code login, use `tg-mcp login` (`tg-mcp setup` remains available to re-enter application credentials). The command prompts for missing API credentials.
 
-### Enable the full tool set
-
-Read tools are available by default. To enable account changes and media tools, add `TG_ENABLE_WRITES=1` to your own local `.env`.
-
-```dotenv
-TG_ENABLE_WRITES=1
+```sh
+tg-mcp status
 ```
 
-Restart the MCP client after changing the setting. The default upload directory is `data/uploads`; downloads are stored in `data/downloads`. These can be overridden with `TG_UPLOAD_DIR` and `TG_DOWNLOAD_DIR`. The client can work with files inside those directories. This keeps uploads separate from your login session.
+## Connect your MCP client
+
+**Codex CLI**
+
+```sh
+codex mcp add telegram -- tg-mcp serve
+```
+
+**OpenCode v2** (current project's configuration; use `--global` before `--` only if you want it available in every project):
+
+```sh
+opencode mcp add telegram -- tg-mcp serve
+opencode mcp list
+```
+
+If your MCP client cannot find `tg-mcp`, replace it with its absolute installed executable path. In PowerShell, `(Get-Command tg-mcp).Source` shows it; in a POSIX shell, `command -v tg-mcp`. Restart the client. For other local stdio clients, use the same executable and `serve` as its sole argument. No HTTP service. [Codex docs](https://developers.openai.com/codex/mcp/) · [OpenCode v2 docs](https://opencode.ai/docs/mcp-servers/).
+
+### Access and privacy
+
+Read-only tools (status, dialogs, history, search, chat details, members and contacts) are available by default. Write and media tools are opt-in: set `TG_ENABLE_WRITES=1` in your local profile's `.env`, then restart the client. This exposes send/edit/forward/react, mark read, download/upload, join/leave and delete; destructive delete/leave require explicit confirmation. Tools may disclose private material to your chosen MCP client and its model provider. A local server does not guarantee local model inference.
+
+The [Telegram API terms](https://core.telegram.org/api/terms) and [content licensing terms](https://telegram.org/tos/content-licensing) restrict uses of Telegram data, especially with AI; make sure your intended use and all required permissions comply. Do not scrape, harvest, index or use Telegram data for AI in ways prohibited by those terms. Where the terms allow a consent-based exception, obtain the explicit, informed consent of every relevant participant for that specific content and context. Use only material you are entitled to use and share. Check the trusted client and authorize only the account access you intend. Never publish session files, API hashes, QR codes, login codes or private chat data.
 
 ## Tools
 
@@ -112,38 +94,34 @@ These are synthetic arguments, not real chats or messages:
 ]
 ```
 
-## Configuration
+### Local settings
 
-Settings are loaded from the local `.env` file, or the environment (which takes precedence).
+Installed packages use a persistent user profile, not the uv cache:
 
-| Variable | Purpose | Default |
-|---|---|---|
-| `TG_API_ID`, `TG_API_HASH` | Your Telegram application credentials | Required |
-| `TG_PHONE` | Optional phone number for interactive login | Prompt |
-| `TG_SESSION` | Local Telethon session file | `data/telegram.session` |
-| `TG_DOWNLOAD_DIR` | Media download directory | `data/downloads` |
-| `TG_UPLOAD_DIR` | Directory containing files to upload | `data/uploads` |
-| `TG_ENABLE_WRITES` | Expose mutating and media tools | Off |
+- Windows: `%LOCALAPPDATA%/TgMcp`
+- macOS: `~/Library/Application Support/TgMcp`
+- Linux: `$XDG_DATA_HOME/tg-mcp` or `~/.local/share/tg-mcp`
 
-Relative paths resolve from the project directory. Keep this server local and choose an MCP client you trust: after connecting, read tools can return your private chat content to that client. The application session file grants account access; keep it private and use Telegram's Devices settings to revoke a session if needed. No credentials, account/session files, private chat data, logs, or downloaded media are distributed with this project.
+A source checkout still uses its existing root `.env` and `data/` by default. No automatic migration or discovery of other sessions. To choose another profile, set **`TG_HOME` to an absolute path** before running login and in the environment of the MCP server. Keep it private, not in a synced/shared folder. Configured values can be overridden by environment variables.
 
-## Development
+| Setting | Meaning |
+|---|---|
+| `TG_API_ID`, `TG_API_HASH` | Telegram application details (required) |
+| `TG_SESSION` | Telethon session path; default `data/telegram.session` |
+| `TG_PHONE` | Optional phone number for standard login |
+| `TG_ENABLE_WRITES` | Default off; opt-in writes and media |
+| `TG_UPLOAD_DIR`, `TG_DOWNLOAD_DIR` | Separate exchange directories under `data/` by default |
+
+Relative paths resolve from your profile. Keep the .session file private: it grants account access. Log out of the corresponding session under Telegram Settings → Devices to revoke access. Uninstalling the tool or disconnecting the MCP server does not revoke Telegram authorization or erase your profile. Remove the MCP registration separately. `uv tool uninstall tg-mcp` removes the installed tool.
+
+### Development
 
 ```sh
 uv sync --locked
 uv run python -m unittest discover -s tests -v
+uv build --wheel
 ```
 
-The test suite uses synthetic data and starts a real MCP stdio server with credentials and sessions deliberately absent. It does not connect to Telegram or send anything. Live-account behavior is not covered by the offline suite.
+The tests use synthetic sessions and mocked login (no Telegram network); stdio tests exercise a real subprocess. Real account authorization is not tested by the offline suite.
 
-```text
-tg_mcp/
-  __main__.py  Interactive setup, login, status and stdio entry point
-  config.py    Local configuration
-  core.py      Telethon service
-  format.py    Message formatting and chat reference parsing
-  server.py    MCP tool registration
-tests/         Offline unit and stdio integration tests
-```
-
-If something doesn't work or you have an idea for an improvement, open an issue or send a pull request.
+Report issues with synthetic examples, not your session or credentials.

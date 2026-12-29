@@ -1,13 +1,14 @@
 [project]
 name = "tg-mcp"
-version = "0.1.0"
-description = "Lightweight Telegram user-account MCP server (Telethon) for Codex, OpenCode and other MCP clients"
+version = "0.2.0"
+description = "Lightweight unofficial Telegram user-account MCP server (Telethon) for Codex, OpenCode and other MCP clients"
 readme = "README.md"
 requires-python = ">=3.11,<3.15"
 license = "Unlicense"
 dependencies = [
     "telethon>=1.46,<2",
     "mcp>=2.4,<3",
+    "segno>=1.6,<2",
 ]
 
 [project.scripts]
