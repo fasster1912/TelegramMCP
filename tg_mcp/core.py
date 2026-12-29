@@ -50,8 +50,9 @@ def _setup_cmd() -> str:
 def _not_configured_message() -> str:
     return (
         "Telegram MCP is not configured: TG_API_ID / TG_API_HASH are missing.\n"
-        "1. Create an application at https://my.telegram.org/apps and copy api_id and api_hash.\n"
-        f"2. Run in a terminal: {_setup_cmd()}"
+        "1. Reuse your existing Telegram application API ID and hash via a private TG_HOME profile or environment. Telethon requires both even for an existing session.\n"
+        f"2. To attach your own existing session, run in a terminal: {_login_cmd()} --session PATH.\n"
+        f"For optional new-session phone login, the legacy command is: {_setup_cmd()}."
     )
 
 

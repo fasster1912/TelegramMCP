@@ -96,7 +96,7 @@ def _collect_credentials(settings, reconfigure: bool = False):
     if not _interactive():
         print(_not_configured_message())
         return settings, {}
-    print("Use your own API application details from https://my.telegram.org/apps.")
+    print("Enter the API ID and hash you already use with your Telegram application. Telethon requires both; an existing session file alone is not enough.")
     raw_id = input("API ID (Enter to keep existing value): " if settings.api_id else "API ID: ").strip() or str(settings.api_id or "")
     raw_hash = getpass.getpass("API hash (hidden; Enter to keep existing): " if settings.api_hash else "API hash (hidden): ").strip() or (settings.api_hash or "")
     if not raw_id.isascii() or not raw_id.isdecimal() or not 1 <= int(raw_id) <= 2147483647:
@@ -240,7 +240,7 @@ async def cmd_login(phone: str | None = None, qr: bool = False, session: str | N
         print(f"Telegram rate limit: try again in {exc.seconds} seconds.")
         return 1
     except errors.ApiIdInvalidError:
-        print("Telegram rejected the API credentials. Check them at https://my.telegram.org/apps.")
+        print("Telegram rejected the API credentials. Use the valid API ID and hash belonging to your application.")
         return 1
     except sqlite3.OperationalError:
         print("Session database is unavailable or locked. Close the other process using it.")

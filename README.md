@@ -4,7 +4,7 @@
 
 # Unofficial Telegram MCP
 
-Use your own Telegram account in Codex, OpenCode or another local MCP client. Search and read chats through Telethon (MTProto), without a bot token or a hosted relay. Sign in once with a QR code or connect an existing authorized Telethon session. Read-only by default.
+Use your own Telegram account in Codex, OpenCode or another local MCP client. Search and read chats through Telethon (MTProto), without a bot token or a hosted relay. Connect your existing authorized Telethon session; QR login is available if you need a new session. Read-only by default.
 
 [Install](#install) · [Sign in](#connect-your-account) · [Connect an MCP client](#connect-your-mcp-client) · [Tools](#tools) · [Access and privacy](#access-and-privacy)
 
@@ -12,17 +12,26 @@ Use your own Telegram account in Codex, OpenCode or another local MCP client. Se
 
 Independent open-source project, not affiliated with Telegram. ([Static banner](docs/media/telegram-mcp-motion.png) · [Share card](docs/media/telegram-mcp-social.png))
 
-## Quick start (Codex)
+## Quick start (reuse an existing session)
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git, then run:
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git. If you already have an authorized Telethon SQLite session and its API application credentials, connect it directly:
 
 ```sh
 uv tool install --from git+https://github.com/fasster1912/TelegramMCP.git tg-mcp
-tg-mcp login --qr
+tg-mcp login --session "/absolute/path/to/your.session"
 codex mcp add telegram -- tg-mcp serve
 ```
 
-First-time login requires your Telegram API ID and hash and may require 2FA. Use your existing authorized Telethon session instead of QR if you already have one. See the details below for OpenCode, other MCP clients, and troubleshooting.
+The `login --session` command **attaches the existing authorization**, not a new account or app. It uses configured credentials or asks for the API ID/hash you already use with that session. There is no need to register another Telegram application. Telethon still requires valid application credentials; a standalone `.session` file is not enough.
+
+Already have a configured **tg-mcp profile**? After install, skip login entirely and point Codex at that directory:
+
+```sh
+codex mcp add telegram --env "TG_HOME=/absolute/path/to/existing-profile" -- tg-mcp serve
+```
+
+Use the directory with your own existing `.env` (containing `TG_API_ID`, `TG_API_HASH` and the session path, or the default `data/telegram.session`). See below for OpenCode and other local MCP clients.
+
 
 ## Install
 
@@ -36,23 +45,30 @@ This installs from the GitHub repository, not PyPI. If you already have this che
 
 ## Connect your account
 
-```sh
-tg-mcp login --qr
-```
-
-On first login, enter your API ID and hash from [my.telegram.org/apps](https://my.telegram.org/apps) in the terminal. Scan the local QR in your already signed-in Telegram app (Settings → Devices → Link Desktop Device); confirm there. Telegram may also require your 2FA password. If the QR is hard to scan, try a dark terminal background or the phone-code flow. QR does not replace the required API application credentials. Do not copy QR codes, login codes or credentials into an AI conversation.
-
-Already have your own authorized Telethon SQLite session, plus its API application credentials?
+### Use an existing authorization (recommended)
 
 ```sh
 tg-mcp login --session "/absolute/path/to/your.session"
 ```
 
-The file stays where it is; Telethon can update its own session database. Close any other program using that session before connecting. This does not convert other libraries' sessions or Telegram Desktop tdata. For a standard phone-code login, use `tg-mcp login` (`tg-mcp setup` remains available to re-enter application credentials). The command prompts for missing API credentials.
+Choose your own authorized Telethon SQLite file. The file stays where it is; Telethon can update its own session database. Close other programs using that session first. This command checks the authorization and remembers the path in your local profile. It does not send a new login code or attempt QR login if the chosen session is unauthorized.
+
+Use the API ID and hash you already use with that session, either from an explicitly selected tg-mcp profile or supplied locally when requested. Do not copy secrets into MCP registration commands or AI chats. There is no automatic search for credentials, extraction of auth keys, or conversion of Telegram Desktop tdata or other libraries' formats. If your credentials exist only in the current terminal environment, make that same environment available to your MCP client, or use a private profile containing those values. An existing complete profile can be opened via `TG_HOME` without running this command.
 
 ```sh
 tg-mcp status
 ```
+
+### Optional: authorize a new session
+
+Only use this if you do not already have a valid authorized session:
+
+```sh
+tg-mcp login --qr
+```
+
+Reuse your valid existing Telegram application API credentials. Scan the local QR in your already signed-in Telegram app (Settings → Devices → Link Desktop Device); confirm there. Telegram may also require your 2FA password. For standard phone-code login, use `tg-mcp login`; `tg-mcp setup` remains available to re-enter credentials. If you have no valid API application credentials at all, see [Telegram's official requirements](https://core.telegram.org/api/obtaining_api_id). QR does not replace these credentials. Never share QR codes, login codes or credentials.
+
 
 ## Connect your MCP client
 
@@ -68,6 +84,8 @@ codex mcp add telegram -- tg-mcp serve
 opencode mcp add telegram -- tg-mcp serve
 opencode mcp list
 ```
+
+For an already configured profile, add `--env "TG_HOME=/absolute/path/to/existing-profile"` before `--` in the Codex or OpenCode command. The MCP client then reuses that profile; only its directory path (not credentials) appears in the registration.
 
 If your MCP client cannot find `tg-mcp`, replace it with its absolute installed executable path. In PowerShell, `(Get-Command tg-mcp).Source` shows it; in a POSIX shell, `command -v tg-mcp`. Restart the client. For other local stdio clients, use the same executable and `serve` as its sole argument. No HTTP service. [Codex docs](https://developers.openai.com/codex/mcp/) · [OpenCode v2 docs](https://opencode.ai/docs/mcp-servers/).
 

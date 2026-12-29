@@ -15,6 +15,7 @@ from telethon import errors
 
 from tg_mcp import config
 from tg_mcp.__main__ import _existing_session, build_parser, cmd_login, _login_qr
+from tg_mcp.core import TelegramService, _not_configured_message
 
 
 def _fake_session(path: Path) -> None:
@@ -82,6 +83,37 @@ class ProfileTests(unittest.TestCase):
 
 
 class LoginTests(unittest.IsolatedAsyncioTestCase):
+    async def test_configured_existing_profile_serves_without_new_login(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"TG_HOME": tmp}, clear=True), patch("tg_mcp.core.TelegramClient") as ctor:
+            root = Path(tmp).resolve()
+            path = root / "existing.session"
+            _fake_session(path)
+            profile = root / ".env"
+            profile.write_text("TG_API_ID=12345\nTG_API_HASH=" + "a" * 32 + "\nTG_SESSION=existing.session\n")
+            before = profile.read_bytes()
+            client = AsyncMock()
+            ctor.return_value = client
+            client.is_user_authorized.return_value = True
+            client.get_me.return_value = object()
+            service = TelegramService(config.get_settings())
+            try:
+                self.assertIs(await service.client(), client)
+                self.assertEqual(ctor.call_args.args, (str(path), 12345, "a" * 32))
+                client.send_code_request.assert_not_awaited()
+                client.qr_login.assert_not_awaited()
+                client.start.assert_not_awaited()
+                self.assertFalse(service.settings.enable_writes)
+                self.assertEqual(profile.read_bytes(), before)
+            finally:
+                await service.close()
+            client.disconnect.assert_awaited_once()
+
+    def test_missing_credentials_hint_prioritizes_existing_session(self):
+        hint = _not_configured_message()
+        self.assertIn("Reuse your existing", hint)
+        self.assertIn("login --session PATH", hint)
+        self.assertNotIn("Create an application", hint)
+
     async def test_no_interactive_terminal_never_starts_client(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"TG_HOME": tmp}, clear=True), patch("tg_mcp.__main__._interactive", return_value=False), patch("tg_mcp.__main__.TelegramClient") as ctor, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(await cmd_login(qr=True), 1)
