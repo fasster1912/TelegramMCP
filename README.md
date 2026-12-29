@@ -1,10 +1,28 @@
 <p align="center">
-  <img src="docs/media/telegram-mcp-banner.png" alt="Unofficial Telegram MCP — local bridge" width="100%">
+  <img src="docs/media/telegram-mcp-motion.gif" alt="Unofficial Telegram MCP: a local stdio bridge between your MCP client and your own Telegram account" width="100%">
 </p>
 
 # Unofficial Telegram MCP
 
-Use your own Telegram account from Codex, OpenCode or another local MCP client. Python + Telethon, not the Bot API. This is an independent third-party project, not affiliated with Telegram.
+Use your own Telegram account in Codex, OpenCode or another local MCP client. Search and read chats through Telethon (MTProto), without a bot token or a hosted relay. Sign in once with a QR code or connect an existing authorized Telethon session. Read-only by default.
+
+[Install](#install) · [Sign in](#connect-your-account) · [Connect an MCP client](#connect-your-mcp-client) · [Tools](#tools) · [Access and privacy](#access-and-privacy)
+
+[![Offline tests](https://github.com/fasster1912/TelegramMCP/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/fasster1912/TelegramMCP/actions/workflows/ci.yml) · [Unlicense](LICENSE) · [Changelog](CHANGELOG.md)
+
+Independent open-source project, not affiliated with Telegram. ([Static banner](docs/media/telegram-mcp-motion.png) · [Share card](docs/media/telegram-mcp-social.png))
+
+## Quick start (Codex)
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git, then run:
+
+```sh
+uv tool install --from git+https://github.com/fasster1912/TelegramMCP.git tg-mcp
+tg-mcp login --qr
+codex mcp add telegram -- tg-mcp serve
+```
+
+First-time login requires your Telegram API ID and hash and may require 2FA. Use your existing authorized Telethon session instead of QR if you already have one. See the details below for OpenCode, other MCP clients, and troubleshooting.
 
 ## Install
 
@@ -123,5 +141,11 @@ uv build --wheel
 ```
 
 The tests use synthetic sessions and mocked login (no Telegram network); stdio tests exercise a real subprocess. Real account authorization is not tested by the offline suite.
+
+## Help and contributions
+
+- [Report an issue or request a feature](https://github.com/fasster1912/TelegramMCP/issues). Include the version, OS, MCP client and a minimal synthetic example.
+- [Contributing](CONTRIBUTING.md) explains the development and offline test workflow.
+- [Security](SECURITY.md) explains what information must stay private and how to revoke access.
 
 Report issues with synthetic examples, not your session or credentials.

@@ -31,9 +31,22 @@ class ProfileTests(unittest.TestCase):
             (root / ".env").write_text("TG_API_ID=12345\nTG_API_HASH=" + "a" * 32 + "\nTG_SESSION=existing.session\n")
             s = config.get_settings()
             self.assertEqual(s.api_id, 54321)
-            self.assertEqual(s.session_path, root / "existing.session")
+            # TG_HOME is canonicalized; Windows CI may supply an 8.3 alias for TEMP.
+            self.assertEqual(s.session_path, root.resolve() / "existing.session")
             self.assertFalse(s.enable_writes)
             self.assertNotIn("TG_API_HASH", os.environ)
+
+    def test_home_override_normalizes_directory_alias(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "child").mkdir()
+            # A lexical alias exercises the same raw-vs-canonical path boundary
+            # even on systems without Windows 8.3 short names.
+            alias = root / "child" / ".."
+            with patch.dict(os.environ, {"TG_HOME": str(alias)}, clear=True):
+                s = config.get_settings()
+                self.assertEqual(config.profile_dir(), root)
+                self.assertEqual(s.session_path, root / "data" / "telegram.session")
 
     def test_packaged_paths_are_outside_package(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(config, "source_checkout", return_value=False), patch.object(config.sys, "platform", "win32"), patch.dict(os.environ, {"LOCALAPPDATA": tmp}, clear=True):
